@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 /* =========================
    1) WORDS
@@ -243,10 +243,8 @@ function inferStateFromSelections(selections) {
     for (const [word, intensity] of Object.entries(selections)) {
         const hits = WORD_TO_STATES[word];
         if (!hits) continue;
-        const w = Math.max(1, intensity); // 1–3
-        for (const stateKey of hits) {
-            scores[stateKey] = (scores[stateKey] || 0) + w;
-        }
+        const w = Math.max(1, intensity);
+        for (const key of hits) scores[key] = (scores[key] || 0) + w;
     }
     const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
     const topKey = ranked[0]?.[0] || DEFAULT_STATE.key;
@@ -322,7 +320,6 @@ function normalizeShow(s) {
     };
 }
 
-// ✅ DETAILS fetch (this is what you lost)
 async function tmdbGetDetails(kind, id) {
     const apiKey = import.meta.env.VITE_TMDB_API_KEY;
     if (!apiKey) throw new Error("Missing VITE_TMDB_API_KEY");
@@ -359,20 +356,45 @@ async function tmdbGetDetails(kind, id) {
     };
 }
 
+function useLockBodyScroll(locked) {
+    useEffect(() => {
+        if (!locked) return;
+        const prev = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        return () => { document.body.style.overflow = prev; };
+    }, [locked]);
+}
+
 /* =========================
    BubbleGrid
    ========================= */
 export default function BubbleGrid() {
     const [selections, setSelections] = useState({});
     const [loading, setLoading] = useState(false);
+
+    // ✅ results popup state
+    const [resultsOpen, setResultsOpen] = useState(false);
     const [result, setResult] = useState(null);
 
-    // ✅ Tale modal state (this is what enables clicking)
+    // ✅ tale modal state
     const [taleOpen, setTaleOpen] = useState(false);
     const [taleLoading, setTaleLoading] = useState(false);
     const [tale, setTale] = useState(null);
 
     const selectedCount = useMemo(() => Object.keys(selections).length, [selections]);
+
+    useLockBodyScroll(resultsOpen || taleOpen);
+
+    useEffect(() => {
+        function onKey(e) {
+            if (e.key === "Escape") {
+                if (taleOpen) setTaleOpen(false);
+                else if (resultsOpen) setResultsOpen(false);
+            }
+        }
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [resultsOpen, taleOpen]);
 
     function tap(word) {
         setSelections((prev) => {
@@ -389,7 +411,7 @@ export default function BubbleGrid() {
     function handleClear() {
         setSelections({});
         setResult(null);
-        setLoading(false);
+        setResultsOpen(false);
     }
 
     async function handleDone() {
@@ -403,22 +425,22 @@ export default function BubbleGrid() {
                 tmdbDiscover({ type: "tv", recipe: pack.tv })
             ]);
 
-            const moviePool = movieRaw.filter((m) => m.poster_path).slice(0, 40).map(normalizeMovie);
-            const tvPool = tvRaw.filter((t) => t.poster_path).slice(0, 40).map(normalizeShow);
+            const moviePool = movieRaw.filter((m) => m.poster_path).slice(0, 50).map(normalizeMovie);
+            const tvPool = tvRaw.filter((t) => t.poster_path).slice(0, 50).map(normalizeShow);
 
-            // 1 primary + 1 alt
             const movies = pickUniqueRandom(moviePool, 2);
             const shows = pickUniqueRandom(tvPool, 2);
 
             setResult({ state, movies, shows, source: "tmdb" });
+            setResultsOpen(true);
         } catch {
             setResult({ state, movies: [], shows: [], source: "fallback", error: "Couldn’t reach TMDb right now." });
+            setResultsOpen(true);
         } finally {
             setLoading(false);
         }
     }
 
-    // ✅ click handler
     async function openTaleFromRec(item) {
         setTaleOpen(true);
         setTaleLoading(true);
@@ -469,85 +491,90 @@ export default function BubbleGrid() {
                 </button>
             </div>
 
-            {result && (
-                <div className="results-panel" role="region" aria-label="Inference result">
-                    <div className="results-top">
-                        <div className="results-state">
-                            <div className="results-label">Where you are</div>
-                            <div className="results-value">{result.state.label}</div>
+            {/* ✅ RESULTS POPUP */}
+            {resultsOpen && result && (
+                <div className="results-overlay" role="dialog" aria-modal="true" aria-label="Results">
+                    <div className="results-modal">
+                        <div className="results-top">
+                            <div className="results-state">
+                                <div className="results-label">Where you are</div>
+                                <div className="results-value">{result.state.label}</div>
+                            </div>
+
+                            <button className="results-close" onClick={() => setResultsOpen(false)} type="button">
+                                ✕
+                            </button>
                         </div>
 
-                        <button className="results-close" onClick={() => setResult(null)} type="button">
-                            ✕
-                        </button>
+                        <div className="results-vibe">{result.state.vibe}</div>
+
+                        {result.source === "fallback" ? (
+                            <div className="results-movie">
+                                <div className="results-label">Tonight</div>
+                                <div className="results-why">{result.error}</div>
+                            </div>
+                        ) : (
+                            <>
+                                <div className="rec-section">
+                                    <div className="results-label">Movies</div>
+                                    <div className="rec-grid">
+                                        {result.movies.map((m, i) => (
+                                            <button
+                                                key={`m-${m.id}`}
+                                                className="rec-card rec-click"
+                                                onClick={() => openTaleFromRec(m)}
+                                                type="button"
+                                                title="View tale"
+                                            >
+                                                <div className="rec-poster">
+                                                    <img src={m.posterUrl} alt={`${m.title} poster`} loading="lazy" />
+                                                </div>
+                                                <div className="rec-meta">
+                                                    <div className="rec-title">
+                                                        {i === 0 ? "Primary: " : "Alt: "}
+                                                        {m.title} {m.year ? <span className="results-year">({m.year})</span> : null}
+                                                    </div>
+                                                </div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="rec-section">
+                                    <div className="results-label">Shows</div>
+                                    <div className="rec-grid">
+                                        {result.shows.map((s, i) => (
+                                            <button
+                                                key={`t-${s.id}`}
+                                                className="rec-card rec-click"
+                                                onClick={() => openTaleFromRec(s)}
+                                                type="button"
+                                                title="View tale"
+                                            >
+                                                <div className="rec-poster">
+                                                    <img src={s.posterUrl} alt={`${s.title} poster`} loading="lazy" />
+                                                </div>
+                                                <div className="rec-meta">
+                                                    <div className="rec-title">
+                                                        {i === 0 ? "Primary: " : "Alt: "}
+                                                        {s.title} {s.year ? <span className="results-year">({s.year})</span> : null}
+                                                    </div>
+                                                </div>
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    <div className="movie-source">Powered by TMDb</div>
+                                </div>
+                            </>
+                        )}
                     </div>
 
-                    <div className="results-vibe">{result.state.vibe}</div>
-
-                    {result.source === "fallback" ? (
-                        <div className="results-movie">
-                            <div className="results-label">Tonight</div>
-                            <div className="results-why">{result.error}</div>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="rec-section">
-                                <div className="results-label">Tonight’s Movie</div>
-                                <div className="rec-grid">
-                                    {result.movies.map((m, i) => (
-                                        <button
-                                            key={`m-${m.id}`}
-                                            className="rec-card rec-click"
-                                            onClick={() => openTaleFromRec(m)}
-                                            type="button"
-                                            title="View tale"
-                                        >
-                                            <div className="rec-poster">
-                                                <img src={m.posterUrl} alt={`${m.title} poster`} loading="lazy" />
-                                            </div>
-                                            <div className="rec-meta">
-                                                <div className="rec-title">
-                                                    {i === 0 ? "Primary: " : "Alt: "}
-                                                    {m.title} {m.year ? <span className="results-year">({m.year})</span> : null}
-                                                </div>
-                                            </div>
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div className="rec-section">
-                                <div className="results-label">Tonight’s Show</div>
-                                <div className="rec-grid">
-                                    {result.shows.map((s, i) => (
-                                        <button
-                                            key={`t-${s.id}`}
-                                            className="rec-card rec-click"
-                                            onClick={() => openTaleFromRec(s)}
-                                            type="button"
-                                            title="View tale"
-                                        >
-                                            <div className="rec-poster">
-                                                <img src={s.posterUrl} alt={`${s.title} poster`} loading="lazy" />
-                                            </div>
-                                            <div className="rec-meta">
-                                                <div className="rec-title">
-                                                    {i === 0 ? "Primary: " : "Alt: "}
-                                                    {s.title} {s.year ? <span className="results-year">({s.year})</span> : null}
-                                                </div>
-                                            </div>
-                                        </button>
-                                    ))}
-                                </div>
-
-                                <div className="movie-source">Powered by TMDb</div>
-                            </div>
-                        </>
-                    )}
+                    <button className="overlay-backdrop" onClick={() => setResultsOpen(false)} aria-label="Close results" />
                 </div>
             )}
 
-            {/* ✅ Tale modal */}
+            {/* ✅ TALE MODAL */}
             {taleOpen && (
                 <div className="tale-overlay" role="dialog" aria-modal="true" aria-label="Tale details">
                     <div className="tale-sheet">
@@ -593,7 +620,7 @@ export default function BubbleGrid() {
                         )}
                     </div>
 
-                    <button className="overlay-backdrop" onClick={() => setTaleOpen(false)} aria-label="Close" />
+                    <button className="overlay-backdrop" onClick={() => setTaleOpen(false)} aria-label="Close tale" />
                 </div>
             )}
         </>
