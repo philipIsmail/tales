@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { tmdbSearch, normalizeSearchResult } from "../services/tmdb";
+import { tmdbSearch } from "../services/tmdb";
 
 export default function SearchBar({ onSelect }) {
     const [query, setQuery] = useState("");
@@ -16,14 +16,7 @@ export default function SearchBar({ onSelect }) {
         const timeout = setTimeout(async () => {
             try {
                 const raw = await tmdbSearch(query);
-
-                const normalized = raw
-                    .filter((item) => item.media_type === "movie" || item.media_type === "tv")
-                    .filter((item) => item.poster_path)
-                    .map(normalizeSearchResult)
-                    .slice(0, 6);
-
-                setResults(normalized);
+                setResults(raw.slice(0, 6));
                 setOpen(true);
             } catch (error) {
                 console.error(error);

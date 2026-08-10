@@ -42,3 +42,7 @@ venv/
 # Editors and OS
 .DS_Store
 .vscode/
+# Database
+*.db
+*.sqlite
+*.sqlite3

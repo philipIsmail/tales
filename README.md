@@ -1,21 +1,23 @@
 # Tales
 
-Tales is a mood-based movie and television discovery app. It combines trending and search data from TMDB with conversational recommendations from OpenAI, helping users find something to watch based on how they feel.
+Tales is a mood-based discovery app for movies, TV shows, books, and music. It combines catalog data from TMDB, Google Books, and Deezer with conversational recommendations from Claude, helping users find something to watch, read, or listen to based on how they feel.
 
 ## Current architecture
 
 Tales contains two applications:
 
-- **Frontend:** React 19, Vite, JavaScript, and CSS. It renders the dashboard, mood input, search results, media details, and watchlist views.
-- **Backend:** Python, FastAPI, and SQLite. It generates AI recommendations through OpenAI and stores watchlist items.
+- **Frontend:** React 19, Vite, JavaScript, and CSS. Four views: a text-input landing page for mood-based recommendations, Saved, Favorites, and Profile — navigated via a bottom tab bar (Saved / Landing / Favorites) and a top bar (search + profile button).
+- **Backend:** Python, FastAPI, and SQLite. It generates AI recommendations through Claude and proxies all third-party catalog access (TMDB, Google Books, Deezer) so no API keys or third-party request logic live in the browser. It also stores Saved and Favorites items.
 
-The frontend communicates with FastAPI through REST requests. In the current implementation, AI and watchlist requests go to the backend, while TMDB trending, search, discovery, and detail requests are made directly by the frontend.
+The frontend talks only to FastAPI over REST — no third-party API is called directly from the browser.
 
 ```text
 Browser (React/Vite)
-  ├── REST ──> FastAPI ──> OpenAI
-  ├── REST ──> FastAPI ──> SQLite
-  └── HTTPS ─> TMDB
+  └── REST ──> FastAPI ──┬──> Claude
+                          ├──> TMDB
+                          ├──> Google Books
+                          ├──> Deezer
+                          └──> SQLite
 ```
 
 Key locations:
@@ -31,23 +33,21 @@ Key locations:
 - Node.js and npm
 - Python 3.9 or newer
 - A TMDB API key
-- An OpenAI API key
+- An Anthropic API key (console.anthropic.com)
+- A Google Books API key
+- No key required for Deezer — its public search/catalog endpoints are used directly
 
 ## Environment variables
 
-Create a `.env` file in the repository root:
+All API keys are backend-only — the frontend needs no `.env` file. Create `backend/.env`:
 
 ```dotenv
-VITE_TMDB_API_KEY=
+ANTHROPIC_API_KEY=
+GOOGLE_BOOKS_API_KEY=
+TMDB_API_KEY=
 ```
 
-Create a separate `backend/.env` file:
-
-```dotenv
-OPENAI_API_KEY=
-```
-
-Do not commit either file or place real secret values in documentation. Variables prefixed with `VITE_` are included in the browser bundle, so the current TMDB key should be treated as client-visible.
+Do not commit this file or place real secret values in documentation. Deezer's public catalog endpoints need no key.
 
 ## Frontend setup
 
@@ -88,7 +88,7 @@ The backend does not currently include an automated test suite or database migra
 
 ## Local development
 
-Run the backend on port `8000` and the frontend on port `5173` in separate terminals. These ports are currently hardcoded in the frontend API services and backend CORS configuration.
+Run the backend on port `8000` and the frontend on port `5173` in separate terminals. These ports are currently hardcoded in the frontend API services (`src/services/`) and backend CORS configuration.
 
 ```bash
 # Terminal 1
@@ -106,35 +106,30 @@ The intended deployment is:
 
 - **Frontend:** Vercel
 - **Backend:** Render
-- **External services:** TMDB and OpenAI
+- **External services:** TMDB, Anthropic (Claude), Google Books, Deezer
 - **Current persistence:** SQLite
 
 Production deployment still requires configuration work. The frontend currently calls `http://localhost:8000`, and FastAPI only permits CORS from `http://localhost:5173`. These values need environment-based production URLs and allowed origins before separate Vercel and Render deployments can communicate.
 
-SQLite is suitable for local development but may not provide durable storage across all Render deployment configurations. A managed database should be considered before relying on watchlist persistence in production.
+SQLite is suitable for local development but may not provide durable storage across all Render deployment configurations. A managed database should be considered before relying on Saved/Favorites persistence in production.
 
 ## Current features
 
-- Daily trending movies and television shows
-- Debounced movie and TV search with autocomplete
-- Media detail views with posters, backdrops, genres, ratings, and runtime information
-- Conversational mood input and selectable vibe filters
-- OpenAI-generated recommendation summaries, titles, and reasons
-- TMDB enrichment of AI-recommended titles into rendered media cards
-- Add, view, and remove watchlist items
-- Local mood-to-TMDB discovery recipes in the currently unmounted `BubbleGrid` experience
-
-Some visible controls, including ratings, reviews, several sidebar destinations, and media-type tabs, are placeholders and are not yet functional.
+- Landing page: describe a mood in plain text (Enter to submit) and get recommendations across movies, TV, books, and music in one request
+- Claude-generated recommendation summaries and per-item reasons, returned as structured tool-call output (not parsed free text)
+- Each recommendation resolved into a real catalog item — TMDB for movies/TV, Google Books for books, Deezer for music (with 30-second track previews)
+- Debounced movie and TV search from the top bar, available on every page
+- Domain-aware media detail views (movies/TV, books, and music each get their own detail layout) with posters, backdrops, genres, ratings, and runtime where applicable
+- Two distinct saved-item lists — **Saved** (check out later) and **Favorites** (already loved) — with add/view/remove, reachable from the bottom tab bar
+- Minimal Profile page (avatar, name, Saved/Favorites counts)
+- All third-party catalog and AI access is backend-owned; no API keys or third-party request logic in the browser
 
 ## Planned features
 
-- A unified backend recommendation endpoint that validates structured OpenAI output, resolves TMDB matches, and returns normalized media cards
-- Backend-owned TMDB access so third-party credentials and API logic are not exposed in the frontend
 - Configurable API URLs and CORS origins for Vercel and Render deployment
-- User accounts with private watchlists, favorites, ratings, and recommendation feedback
-- Personalized home rows based on real viewing and preference signals
+- User accounts (the app is currently single-user, no auth)
 - Genre, year, runtime, mood-intensity, and streaming-provider filters
 - Streaming availability information for recommended titles
 - Durable production database storage and schema migrations
-- Loading, empty, and error states across search, recommendations, and watchlist flows
+- Loading and empty states across search, recommendations, Saved, and Favorites
 - Automated frontend and backend tests, linting, formatting, and CI checks
